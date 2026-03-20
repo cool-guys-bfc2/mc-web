@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Voxel Engine - Custom Controls</title>
+    <style>
+        body { margin: 0; overflow: hidden; font-family: sans-serif; background: #000; touch-action: none; }
+        
+        /* UI Overlay */
+        #gui { 
+            position: absolute; top: 10px; left: 10px; color: white; 
+            background: rgba(0,0,0,0.5); padding: 10px; pointer-events: none; border-radius: 5px; z-index: 10;
+        }
+        #crosshair { 
+            position: absolute; top: 50%; left: 50%; width: 10px; height: 10px; 
+            border: 2px solid white; border-radius: 50%; transform: translate(-50%, -50%); 
+            pointer-events: none; z-index: 5;
+        }
+
+        /* Custom Button Controls */
+        #controls { 
+            position: absolute; bottom: 30px; left: 30px; 
+            display: flex; flex-direction: column; align-items: center; gap: 10px; z-index: 20;
+        }
+        .row { display: flex; gap: 10px; }
+        .ctrl-btn { 
+            width: 60px; height: 60px; font-size: 24px; font-weight: bold;
+            background: rgba(255,255,255,0.2); color: white; border: 2px solid rgba(255,255,255,0.5);
+            border-radius: 12px; cursor: pointer; user-select: none;
+            display: flex; align-items: center; justify-content: center;
+            backdrop-filter: blur(5px);
+        }
+        .ctrl-btn:active { background: rgba(255,255,255,0.5); transform: scale(0.95); }
+        #btn-jump { width: 130px; font-size: 16px; }
+    </style>
+</head>
+<body>
+
+    <div id="gui">
+        <b>Voxel World</b><br>
+        Click screen to look<br>
+        L-Click: Break | R-Click: Build
+    </div>
+    <div id="crosshair"></div>
+
+    <div id="controls">
+        <div class="row">
+            <div class="ctrl-btn" id="btn-forward">↑</div>
+        </div>
+        <div class="row">
+            <div class="ctrl-btn" id="btn-left">←</div>
+            <div class="ctrl-btn" id="btn-backward">↓</div>
+            <div class="ctrl-btn" id="btn-right">→</div>
+        </div>
+        <div class="row">
+            <div class="ctrl-btn" id="btn-jump">JUMP / SPACE</div>
+        </div>
+    </div>
+
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/0.180.0/three.core.js"></script>
+    <script>
+        // --- 1. Scene & Setup ---
+        const scene = new THREE.Scene();
+        scene.background = new THREE.Color(0x87CEEB);
+        const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+        const renderer = new THREE.WebGLRenderer({ antialias: true });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        document.body.appendChild(renderer.domElement);
+
+        const light = new THREE.DirectionalLight(0xffffff, 1);
+        light.position.set(1, 2, 0.5).normalize();
+        scene.add(light);
+        scene.add(new THREE.AmbientLight(0x404040));
+
+        // --- 2. World Logic ---
+        const geometry = new THREE.BoxGeometry(1, 1, 1);
+        const material = new THREE.MeshLambertMaterial({ color: 0x44aa44 });
+        const voxels = {};
+
+        function addVoxel(x, y, z) {
+            const key = `${x},${y},${z}`;
+            if (voxels[key]) return;
+            const mesh = new THREE.Mesh(geometry, material);
+            mesh.position.set(x, y, z);
+            scene.add(mesh);
+            voxels[key] = mesh;
+        }
+
+        // Create base floor
+        for(let x = -10; x < 10; x++) {
+            for(let z = -10; z < 10; z++) {
+                addVoxel(x, 0, z);
+            }
+        }
+
+        // --- 3. Controls State ---
+        const moveState = { forward: false, backward: false, left: false, right: false, jump: false };
+        const keys = {};
+
+        // Bind Custom Buttons
+        function setupBtn(id, key) {
+            const el = document.getElementById(id);
+            const start = (e) => { e.preventDefault(); moveState[key] = true; };
+            const end = (e) => { e.preventDefault(); moveState[key] = false; };
+            el.addEventListener('mousedown', start);
+            el.addEventListener('touchstart', start);
+            el.addEventListener('mouseup', end);
+            el.addEventListener('touchend', end);
+            el.addEventListener('mouseleave', end);
+        }
+
+        setupBtn('btn-forward', 'forward');
+        setupBtn('btn-backward', 'backward');
+        setupBtn('btn-left', 'left');
+        setupBtn('btn-right', 'right');
+        
+        document.getElementById('btn-jump').addEventListener('mousedown', () => moveState.jump = true);
+        document.getElementById('btn-jump').addEventListener('touchstart', () => moveState.jump = true);
+
+        // Bind Keyboard (Legacy fallback)
+        document.addEventListener('keydown', (e) => keys[e.code] = true);
+        document.addEventListener('keyup', (e) => keys[e.code] = false);
+
+        // Pointer Lock & Look
+        document.body.addEventListener('click', () => document.body.requestPointerLock());
+        let yaw = 0, pitch = 0;
+        document.addEventListener('mousemove', (e) => {
+            if (document.pointerLockElement === document.body) {
+                yaw -= e.movementX * 0.002;
+                pitch -= e.movementY * 0.002;
+                pitch = Math.max(-Math.PI/2, Math.min(Math.PI/2, pitch));
+                camera.quaternion.setFromEuler(new THREE.Euler(pitch, yaw, 0, 'YXZ'));
+            }
+        });
+
+        // --- 4. Break & Build ---
+        const raycaster = new THREE.Raycaster();
+        const center = new THREE.Vector2(0, 0);
+
+        window.addEventListener('mousedown', (e) => {
+            if (document.pointerLockElement !== document.body) return;
+            raycaster.setFromCamera(center, camera);
+            const intersects = raycaster.intersectObjects(Object.values(voxels));
+
+            if (intersects.length > 0) {
+                const hit = intersects[0];
+                if (e.button === 0) { // Left Click Break
+                    scene.remove(hit.object);
+                    delete voxels[`${hit.object.position.x},${hit.object.position.y},${hit.object.position.z}`];
+                } else if (e.button === 2) { // Right Click Build
+                    const pos = hit.object.position.clone().add(hit.face.normal);
+                    addVoxel(Math.round(pos.x), Math.round(pos.y), Math.round(pos.z));
+                }
+            }
+        });
+        window.addEventListener('contextmenu', e => e.preventDefault());
+
+        // --- 5. Game Loop ---
+        camera.position.set(0, 2, 5);
+        let velocityY = 0;
+
+        function animate() {
+            requestAnimationFrame(animate);
+
+            if (document.pointerLockElement === document.body) {
+                const speed = 0.12;
+                const dir = new THREE.Vector3();
+                camera.getWorldDirection(dir);
+                dir.y = 0; dir.normalize();
+                const side = new THREE.Vector3().crossVectors(camera.up, dir).normalize();
+
+                // Combine Keyboard + Custom Buttons
+                if (moveState.forward || keys['KeyW']) camera.position.addScaledVector(dir, speed);
+                if (moveState.backward || keys['KeyS']) camera.position.addScaledVector(dir, -speed);
+                if (moveState.left || keys['KeyA']) camera.position.addScaledVector(side, speed);
+                if (moveState.right || keys['KeyD']) camera.position.addScaledVector(side, -speed);
+                
+                // Jump/Gravity
+                if ((moveState.jump || keys['Space']) && camera.position.y <= 2) {
+                    velocityY = 0.15;
+                    moveState.jump = false;
+                }
+                camera.position.y += velocityY;
+                if (camera.position.y > 2) velocityY -= 0.008;
+                else { camera.position.y = 2; velocityY = 0; }
+            }
+
+            renderer.render(scene, camera);
+        }
+
+        // Handle Resize
+        window.addEventListener('resize', () => {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        });
+
+        animate();
+    </script>
+</body>
+</html>
